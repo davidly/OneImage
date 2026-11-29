@@ -237,6 +237,24 @@ const char * DisassembleOI( uint8_t * pop, oi_t rpc, uint8_t image_width )
 
     switch ( op )
     {
+        case OI_OP_BYTE_DISP:
+        {
+            if ( !( op1 & OI_BYTE_DISP_RESERVED ) )
+            {
+                offset = (int16_t) getword( pop + 2 );
+                if ( op1 & OI_BYTE_DISP_STORE )
+                    sprintf( buf, "stbd [%s, %d], %s", RegisterString( op1 & 7 ), (int) offset,
+                             RegisterString( ( op1 >> 3 ) & 7 ) );
+                else if ( ( op1 >> 3 ) & 7 )
+                    sprintf( buf, "ldbu %s, [%s, %d]", RegisterString( ( op1 >> 3 ) & 7 ),
+                             RegisterString( op1 & 7 ), (int) offset );
+            }
+            break;
+        }
+        case OI_OP_LEAVE:
+            if ( op1 <= OI_LEAVE_MAX )
+                sprintf( buf, "leave %u", (unsigned int) op1 );
+            break;
         case 0x00: { strcpy( buf, "halt" ); break; }
         case 0x04: case 0x0c: case 0x10: case 0x14: case 0x18: case 0x1c:
             { sprintf( buf, "inc %s", RegOpString( op ) ); break; }

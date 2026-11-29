@@ -169,7 +169,7 @@ start:
     j       rres, rzero, ne, test_fail_21
 
     cpuinfo
-    ldib    rarg1, 1
+    ldib    rarg1, 2
     j       rres, rarg1, ne test_fail_22
     ldi     rarg1, 27748
     j       rtmp, rarg1, ne test_fail_23

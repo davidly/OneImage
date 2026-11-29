@@ -13,6 +13,28 @@ Two functions in tttoi.s as compared with assembly implementations for other ISA
 OneImage rows are static counts from the current tttoi.s, measured from each function's label to the next
 function's label in the `oia -l` listing at each image width.
 
+## ISA version 2 additions
+
+The new encodings use two previously unused primary opcodes. `cpuinfo`
+returns 2 in `rres` on interpreters that support these forms.
+
+| Opcode | Assembly | Behavior |
+|---|---|---|
+| `43` | `ldbu rres, [rframe, -2]` | Load and zero-extend one byte at a base register plus a signed 16-bit byte displacement. |
+| `43` | `stbd [rframe, -2], rres` | Store the low byte of a register at the same kind of address. |
+| `C1` | `leave 3` | Discard locals, restore the return PC and saved frame pointer, then discard three native-width argument slots. The count is optional and defaults to zero. |
+
+For `43`, the second byte holds the base register in bits 0–2, the data
+register in bits 3–5, and the store flag in bit 6. Bit 7 is reserved. The
+signed displacement follows in little-endian order. Address arithmetic uses
+native address width. For `C1`, the second byte is the argument slot count
+from 0 through 8. Use `leave` with a frame established by `call`.
+
+## FPGA RTL
+
+The [16-bit Verilog core](rtl/README.md) runs OneImage executables in
+simulation and includes a synchronous RAM adapter for FPGA synthesis.
+
 ## Benchmark instruction counts
 
 Instructions executed by the assembly benchmarks. Counts are identical for

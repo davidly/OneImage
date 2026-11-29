@@ -41,6 +41,7 @@ uint8_t g_byte_len = 0;
 #define false 0
 #define MAX_LABELS 1000
 #define MAX_LINE_LEN 200
+#define MAX_SOURCE_LINES 8192
 #define MAX_TOKEN_LEN MAX_LINE_LEN
 #define MAX_TOKENS_PER_LINE 8
 
@@ -59,7 +60,7 @@ enum TokenTypes
     T_MOV, T_CMOV, T_RET, T_RET0, T_RETNF, T_RET0NF, T_INV,
     T_CSTF, T_MATHST, T_MATH, T_PLUS, T_IMGWID, T_ADDIMGW, T_SUBIMGW, T_ADDNATW, T_SUBNATW, T_NATWID,
     T_SIGNEXB, T_SIGNEXW, T_SIGNEXDW, T_SWAP,
-    T_FZERO, T_FZEROB, T_CPUINFO, T_CALLNF, T_STOI, T_STOR, T_LDOR, T_STADD, T_ANDST, T_HALT, T_CALL
+    T_FZERO, T_FZEROB, T_CPUINFO, T_CALLNF, T_STOI, T_STOR, T_LDOR, T_STADD, T_ANDST, T_HALT, T_CALL, T_LDBU, T_STBD, T_LEAVE
 };
 
 static const char * TokenSet[] =
@@ -77,7 +78,7 @@ static const char * TokenSet[] =
     "MOV", "CMOV", "RET", "RET0", "RETNF", "RET0NF", "INV",
     "CSTF", "MATHST", "MATH", "+", "IMGWID", "ADDIMGW", "SUBIMGW", "ADDNATW", "SUBNATW", "NATWID",
     "SIGNEXB", "SIGNEXW", "SIGNEXDW", "SWAP",
-    "FZERO", "FZEROB", "CPUINFO", "CALLNF", "STOI", "STOR", "LDOR", "STADD", "ANDST", "HALT", "CALL"
+    "FZERO", "FZEROB", "CPUINFO", "CALLNF", "STOI", "STOR", "LDOR", "STADD", "ANDST", "HALT", "CALL", "LDBU", "STBD", "LEAVE"
 };
 
 bool is_reg( size_t t ) { return ( t >= T_RZERO && t <= T_RTMP ); }
@@ -86,7 +87,7 @@ uint8_t reg_from_token( size_t t ) { return (uint8_t) ( t - T_RZERO ); }
 uint8_t relation_from_token( size_t t ) { return (uint8_t) ( t - T_GT ); }
 uint8_t math_from_token( size_t t ) { return (uint8_t) ( t - T_ADD ); }
 bool is_data_token( size_t t ) { return ( t >= T_STRING && t <= T_WORD ); }
-bool is_code_token( size_t t ) { return ( t >= T_LABEL && t <= T_CALL ); }
+bool is_code_token( size_t t ) { return ( t >= T_LABEL && t <= T_LEAVE ); }
 bool is_math_token( size_t t ) { return ( t >= T_ADD && t <= T_CMP ); }
 
 struct LabelItem
@@ -114,7 +115,9 @@ static char original_line[ MAX_LINE_LEN ];
 static char buf[ MAX_LINE_LEN ];
 static char tokens[ MAX_TOKENS_PER_LINE ][ MAX_TOKEN_LEN ];
 static uint8_t code[ 32767 ];
-static width_t offsets[ 2000 ];
+/* Code offsets fit in 16 bits because the image buffer is smaller than 32 KiB. */
+static uint16_t * offsets = 0;
+static size_t offset_capacity = 0;
 
 uint8_t compose_op( uint16_t f, uint16_t r, uint16_t w )
 {
@@ -616,7 +619,7 @@ int cdecl main( int argc, char * argv[] )
     zeroed_data_offset = 0;
     g_image_width = 2;
 
-    if ( T_CALL != ( _countof( TokenSet ) - 1 ) )
+    if ( T_LEAVE != ( _countof( TokenSet ) - 1 ) )
         show_error( "token parallel arrays are broken" );
 
     for ( i = 1; i < argc; i++ )
@@ -684,11 +687,20 @@ int cdecl main( int argc, char * argv[] )
     {
         line++;
         strcpy( original_line, buf );
-        if ( line >= _countof( offsets ) )
+        if ( line >= MAX_SOURCE_LINES )
             show_error( "source exceeds assembler line capacity" );
+        if ( line >= offset_capacity )
+        {
+            uint16_t * grown;
+            offset_capacity = offset_capacity ? 2 * offset_capacity : 1024;
+            grown = (uint16_t *) realloc( offsets, offset_capacity * sizeof( *offsets ) );
+            if ( !grown )
+                show_error( "unable to allocate source offsets" );
+            offsets = grown;
+        }
         if ( strlen( buf ) == sizeof( buf ) - 1 && buf[ sizeof( buf ) - 2 ] != '\n' )
             show_error( "source line is too long" );
-        offsets[ line ] = code_so_far;
+        offsets[ line ] = (uint16_t) code_so_far;
         strip_comment( buf );
         rm_white( buf );
 
@@ -1184,6 +1196,54 @@ int cdecl main( int argc, char * argv[] )
             case T_RET0NF:
             {
                 emit_byte( &code_so_far, 0x48 );
+                break;
+            }
+            case T_LEAVE:
+            {
+                if ( token_count > 2 )
+                    show_error( "leave takes an optional argument slot count" );
+                num = ( 2 == token_count ) ? number_or_define( tokens[ 1 ] ) : 0;
+                if ( num < 0 || num > OI_LEAVE_MAX )
+                    show_error( "leave argument slot count must be 0..8" );
+                emit_byte( &code_so_far, OI_OP_LEAVE );
+                emit_byte( &code_so_far, (uint8_t) num );
+                break;
+            }
+            case T_LDBU:
+            case T_STBD:
+            {
+                int base_token, displacement_token;
+                if ( 4 != token_count && 5 != token_count )
+                    show_error( "expected ldbu dst, [base, displacement] or stbd [base, displacement], src" );
+
+                base_token = ( T_LDBU == t ) ? 2 : 1;
+                t1 = find_token( tokens[ ( T_LDBU == t ) ? 1 : token_count - 1 ] );
+                t2 = find_token( tokens[ base_token ] );
+                if ( !is_reg( t1 ) || !is_reg( t2 ) || ( T_LDBU == t && T_RZERO == t1 ) )
+                    show_error( "byte displacement access requires registers; ldbu needs a non-rzero destination" );
+
+                displacement_token = base_token + 1;
+                if ( 5 == token_count )
+                {
+                    if ( strcmp( tokens[ displacement_token ], "+" ) &&
+                         strcmp( tokens[ displacement_token ], "-" ) )
+                        show_error( "expected + or - before displacement" );
+                    num = number_or_define( tokens[ displacement_token + 1 ] );
+                    if ( '-' == tokens[ displacement_token ][ 0 ] )
+                    {
+                        if ( num < 0 || num > 32768 )
+                            show_error( "negative displacement magnitude must be 0..32768" );
+                        num = -num;
+                    }
+                }
+                else
+                    num = number_or_define( tokens[ displacement_token ] );
+
+                check_if_in_i16_range( (iwidth_t) num );
+                emit_byte( &code_so_far, OI_OP_BYTE_DISP );
+                emit_byte( &code_so_far, (uint8_t) ( ( T_STBD == t ? OI_BYTE_DISP_STORE : 0 ) |
+                                                    ( reg_from_token( t1 ) << 3 ) | reg_from_token( t2 ) ) );
+                initialize_word_value( &code_so_far, num );
                 break;
             }
             case T_RET:
@@ -2682,6 +2742,13 @@ int cdecl main( int argc, char * argv[] )
                 }
                 break;
             }
+            case T_LDBU:
+            case T_STBD:
+                code_so_far += 4;
+                break;
+            case T_LEAVE:
+                code_so_far += 2;
+                break;
             case T_CPUINFO:
             case T_CSTF:
             case T_MATH:

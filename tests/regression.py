@@ -100,6 +100,77 @@ class Regression(unittest.TestCase):
                 self.matrix((ROOT / 'tests' / (name + '.s')).read_text(),
                             name + ' PASS\n')
 
+    def test_byte_displacements_and_leave(self):
+        source = """
+.data
+    byte low_buffer
+    byte padding[32768]
+    byte high_buffer
+.dataend
+.code
+    ldi rtmp, high_buffer
+    ldiw rres, 32767
+    sub rtmp, rres
+    ldi rres, 511
+    stbd [rtmp + 32767], rres
+    ldi rarg1, high_buffer
+    ldbu rarg1, [rarg1, 0]
+    syscall 2
+    ldi rarg1, low_buffer
+    stb [rarg1], rres
+    ldiw rtmp, -32768
+    sub rarg1, rtmp
+    ldbu rarg1, [rarg1 - 32768]
+    syscall 2
+    mov rarg2, rsp
+    mov rtmp, rframe
+    push rzero
+    push rzero
+    push rzero
+    push rzero
+    push rzero
+    push rzero
+    push rzero
+    push rzero
+    call outer
+    j rsp, rarg2, ne, fail
+    j rframe, rtmp, ne, fail
+    mov rarg1, rres
+    syscall 2
+    halt
+outer:
+    push rzero
+    push rzero
+    stbd [rframe - 1], rzero
+    ldbu rres, [rframe, -1]
+    j rres, rzero, ne, fail
+    call inner
+    stbd [rframe, 1], rres
+    ldbu rres, [rframe + 1]
+    leave 8
+inner:
+    push rzero
+    ldi rres, 42
+    leave
+fail:
+    ldi rarg1, -1
+    syscall 2
+    halt
+.codeend
+"""
+        self.matrix(source, '25525542')
+        self.assemble(source, 4, listing=True)
+        listing = (self.work / 'case.lst').read_text()
+        self.assertIn('stbd [rtmp, 32767], rres', listing)
+        self.assertIn('ldbu rarg1, [rarg1, -32768]', listing)
+        self.assertIn('leave 8', listing)
+        self.assertIn('leave 0', listing)
+
+        for instruction in ('ldbu rzero, [rframe, 0]', 'ldbu rres, [rframe, 32768]',
+                            'stbd [rframe, -32769], rres', 'ldbu rres, [rframe - -1]',
+                            'leave -1', 'leave 9'):
+            self.assemble('.code\n ' + instruction + '\n.codeend\n', 2, False)
+
     def test_signed_frame_offsets(self):
         source = '.code\n call frame\n halt\nframe:\n' + ' push rzero\n' * 4
         expected = ''
@@ -203,7 +274,8 @@ class Regression(unittest.TestCase):
             self.assertGreater(int(result.stdout),40000)
 
     def test_assembler_limits_and_reserved_operands(self):
-        self.assemble('.code\n'+' inc rres\n'*2100+'.codeend\n',2,False)
+        self.assemble('.code\n'+' inc rres\n'*4200+'.codeend\n',2)
+        self.assemble('.code\n'+' inc rres\n'*8192+'.codeend\n',2,False)
         self.assemble('.data\n'+''.join(' string s%d "%s"\n'%(i,'x'*150) for i in range(230))+
                       '.dataend\n.code\n ret\n.codeend\n',2,False)
         self.assemble('.code\n'+'x'*220+':\n ret\n.codeend\n',2,False)

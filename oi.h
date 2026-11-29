@@ -11,6 +11,13 @@
        -- no 8-byte integers
 */
 
+#define OI_ISA_VERSION 2
+#define OI_OP_BYTE_DISP 0x43
+#define OI_BYTE_DISP_STORE 0x40
+#define OI_BYTE_DISP_RESERVED 0x80
+#define OI_OP_LEAVE 0xc1
+#define OI_LEAVE_MAX 8
+
 #ifdef MSC6
 
     typedef unsigned char uint8_t;

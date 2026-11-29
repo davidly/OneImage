@@ -128,24 +128,24 @@ ITERATIONS: 10
 test ttt
 test ttt as 2-bytes
 start time:
-end time for 1 iterations:
+end time for 10 iterations:
 final move count: 6493
 start time:
-end time for 1 iterations:
+end time for 10 iterations:
 final move count: 6493
 start time:
-end time for 1 iterations:
+end time for 10 iterations:
 final move count: 6493
 test ttt as 4-bytes
 start time:
-end time for 1 iterations:
+end time for 10 iterations:
 final move count: 6493
 start time:
-end time for 1 iterations:
+end time for 10 iterations:
 final move count: 6493
 test ttt as 8-bytes
 start time:
-end time for 1 iterations:
+end time for 10 iterations:
 final move count: 6493
 test tp
 test tp as 2-bytes

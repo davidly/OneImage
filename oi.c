@@ -76,7 +76,7 @@
                 1:  stinc / stincb:    [ r0off ] = value; inc r0off per width
                 2:  ldinc / ldincb:    r0dst = address[ r1off ]. inc r1off per width.
                     exceptions:          overridden
-                        43 UNUSED --     ldinc rzero, ...
+                        43 ldbu/stbd -- byte memory access with a signed 16-bit displacement
                 3:  value of funct in op1:
                     0:   call:         functiontableaddress[ r0 ]
                     1:   callnf:       functiontableaddress[ r0 ]   (don't push or setup rframe).
@@ -143,7 +143,7 @@
                    - 3 funct: poptwo   r0, r1
                 6: mov r0dst, r1src.   unconditional. in addition to cmov for faster perf
                    exceptions:      overridden
-                     c1 UNUSED     -- mov rzero, ...
+                     c1 leave     -- discard locals, restore the frame, and pop 0..8 argument slots
                 7: mathst r0dst, r1src, Math   -- r0dst = ( pop() MATH r1src )
             byte 1: Math/Relation/Funct  r1 rhs          bit width ( 0=8, 1=16...)
 
@@ -1646,6 +1646,27 @@ uint32_t ExecuteOI()
                 stinc_do( op );
                 break;
             }
+            case OI_OP_BYTE_DISP:
+            {
+                /* op1: reserved, store, data register (3 bits), base register (3 bits). */
+                opcode_t regop;
+                op1 = get_op1();
+                if ( op1 & OI_BYTE_DISP_RESERVED )
+                {
+                    illegal_instruction( op, op1 );
+                    break;
+                }
+                val = (oi_t) ( get_reg_from_op( (uint8_t) ( ( op1 & 7 ) << 2 ) ) +
+                               (int16_t) get_word( g_oi.rpc + 2 ) );
+                regop = (opcode_t) ( ( op1 >> 1 ) & 0x1c ); /* data register in op0 format */
+                if ( op1 & OI_BYTE_DISP_STORE )
+                    set_byte( val, (uint8_t) get_reg_from_op( regop ) );
+                else if ( regop )
+                    set_reg_from_op( regop, get_byte( val ) );
+                else
+                    illegal_instruction( op, op1 );
+                break;
+            }
             case 0x47: case 0x4b: case 0x4f: /* ldinc reg0dst reg1offinc pc-relative-offset */
             case 0x53: case 0x57: case 0x5b: case 0x5f:
             {
@@ -1861,9 +1882,23 @@ uint32_t ExecuteOI()
             }
             case 0xa3: /* cpuinfo */
             {
-                g_oi.rres = 1; /* version 1 */
+                g_oi.rres = OI_ISA_VERSION;
                 g_oi.rtmp = 'd' + ( 'l' << 8 ); /* ID */
                 break;
+            }
+            case OI_OP_LEAVE:
+            {
+                op1 = get_op1();
+                if ( op1 > OI_LEAVE_MAX )
+                {
+                    illegal_instruction( op, op1 );
+                    break;
+                }
+                g_oi.rsp = g_oi.rframe + sizeof( oi_t );
+                pop( g_oi.rpc );
+                pop( g_oi.rframe );
+                g_oi.rsp += sizeof( oi_t ) * op1;
+                continue;
             }
             case 0xc5: case 0xc9: case 0xcd: /* mov r0dst r1src */
             case 0xd1: case 0xd5: case 0xd9: case 0xdd:
